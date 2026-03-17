@@ -1,0 +1,12 @@
+CREATE TABLE notes(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT,
+    content TEXT,
+    color TEXT DEFAULT 'default',
+    pinned BOOLEAN DEFAULT 0,
+    archived BOOLEAN DEFAULT 0,
+    priority INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+

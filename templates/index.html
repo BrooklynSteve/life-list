@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Life List</title>
+        <!-- Include SortableJS for drag-and-drop -->
+        <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+        <style>
+            /* Style for notes */
+            .note { border: 1px solid green; border-radius: 8px; box-shadow: 2px 2px 5px rgba(0,0,0,0.2); padding: 1em; margin: 1em; width: 200px; background-color: lightgreen; }
+            .grid { display: flex; flex-wrap: wrap; gap: 1em; }
+            .checklist-item { cursor: grab; }
+            .checklist-item.checked { text-decoration: line-through; color: gray;}
+        </style>
+    </head>
+    <body>
+        <h1>Life List 🤘</h1>
+        <h2>Organization: because rage-searching is bad for my health...</h2>
+
+        <!-- Form to add a new note -->
+        <input type="text" id="note-title" placeholder="Title">
+        <textarea id="note-content" placeholder="Content"></textarea>
+        <button onclick="addNote()">Add Note</button>
+
+        <!-- Note container in grid layout -->
+        <div id="notes" class="grid">
+            {% for note in notes %}
+            <div class="note" data-id="{{ note.id }}">
+                <h3>{{ note.title }}</h3>
+                <button type="button" onclick="deleteNote({{ note.id }})">🗑</button>
+                <input type="text" class="label-input" placeholder="Add label">
+                <button type="button" onclick="addLabel({{ note.id }}, this.previousElementSibling)">Add Label</button>
+
+                <!-- Label management -->
+                <div class="label-list">
+                    {% for label in labels_by_note.get(note.id, []) %}
+                        <span class="label">
+                            <button onclick="filterByLabel('{{ label.name }}')">{{ label.name }}</button>
+                            <button onclick="removeLabel({{ note.id }}, '{{ label.name }}')">🗑</button>
+                        </span>
+                    {% endfor %}
+                </div>
+
+                <!-- Display note content -->
+                <p>{{ note.content }}</p>
+
+                <!-- Checklist section -->
+                <ul class="checklist" data-note-id="{{ note.id }}">
+                    {% for item in checklist_by_note[note.id] %}
+                    <li class="checklist-item {% if item.checked == 1 %}checked{% endif %}" data-id="{{ item.id}}">
+                        <input type="checkbox" {% if item.checked %}checked{% endif %} onchange="toggleCheck({{ item.id }}, this.checked)">
+                        {{ item.content }}
+                        <button onclick="deleteChecklistItem({{ item.id }})" style="margin-left: 5px;">🗑</button>
+                    </li>
+                    {% endfor %}
+                </ul>
+
+                <!-- Add checklist item -->
+                <input type="text" placeholder="Add Item" class="new-checklist-input">
+                <button type="button" onClick="addChecklistItem({{ note.id }}, this.previousElementSibling)">Add</button>
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- Show all notes after filtering -->
+        <button type="button" onclick="loadAllNotes()">Show All Notes</button>
+
+        <!-- Save the new order -->
+        <button type="button" id="save">Save Order</button>
+
+        <script>
+
+            // Initialize SortableJS for drag-and-drop
+            // Apply to all notes
+            const sortable = new Sortable(document.getElementById("notes"), {
+                animation: 150
+            });
+
+            // Apply to checklists within notes
+            document.querySelectorAll(".checklist").forEach(ul => {
+                new Sortable(ul, {
+                    animation: 150
+                });
+            });
+
+            // When Save Order is clicked, send current order in DOM to backend
+            // ... notation to convert Node List to an array to use array specific methods was new to me, learned from ChatGPT
+            document.getElementById("save").addEventListener("click", () => {
+                // For map and foreach, learned that first argument is an element, and if there is a second it is the index
+                const newOrder = [...document.querySelectorAll(".note")].map((el, index) => ({
+                    // mirroring SQL columns for easy get retrieval and consistency
+                    id: el.dataset.id,
+                    priority: index
+                }));
+
+
+                const checklistUpdates = [];
+                document.querySelectorAll(".checklist").forEach(listEl => {
+                    const noteId = listEl.dataset.noteId;
+                    listEl.querySelectorAll(".checklist-item").forEach((itemEl, itemIndex) => {
+                        checklistUpdates.push({
+                            id: itemEl.dataset.id,
+                            note_id: noteId,
+                            priority: itemIndex
+                        });
+                    });
+                });
+
+                fetch("/update_order", {
+                    method: "POST",
+                    // Telling Flask how to unpack
+                    headers: { "Content-Type": "application/json" },
+                    // Turning array objects into string for shipping - YouTube and ChatGPT
+                    body: JSON.stringify({ notes: newOrder, checklist_items: checklistUpdates })
+                }).then(res => {
+                    // Error handling
+                    if (res.ok) alert("Order saved!");
+                    else alert("Error saving order.");
+                });
+            });
+
+            function addNote() {
+                const title = document.getElementById("note-title").value.trim();
+                const content = document.getElementById("note-content").value.trim();
+
+                if (!title && !content) return;
+
+                fetch("/add_note", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ title, content })
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to add note");
+                });
+            }
+
+            function addChecklistItem(noteId, inputEl) {
+                const content = inputEl.value.trim();
+                if (!content) return;
+
+                fetch("/add_checklist_item", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ note_id: noteId, content: content })
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to add item");
+                });
+            }
+
+            function deleteNote(noteId) {
+                if (!confirm("Are you sure you want to delete this note?")) return;
+
+                fetch("/delete_note", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: noteId })
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to delete note");
+                });
+            }
+
+            function deleteChecklistItem(itemId) {
+                if (!confirm("Delete this item?")) return;
+
+                fetch("/delete_checklist_item", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: itemId})
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to delete checklist item");
+                });
+            }
+
+            function toggleCheck(itemId, checked) {
+                fetch("/toggle_check", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: itemId, checked: checked })
+                }).then(res => {
+                    if (res.ok) {
+                        const itemEl = document.querySelector(`li[data-id='${itemId}']`);
+                        if (checked) {
+                            itemEl.classList.add("checked");
+                        } else {
+                            itemEl.classList.remove("checked");
+                        }
+                    }
+                });
+            }
+
+            function addLabel(noteId, inputEl) {
+                const labelName = inputEl.value.trim();
+                if (!labelName) return;
+
+                fetch("/add_label", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ note_id: noteId, label: labelName })
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to add Label");
+                });
+            }
+
+            function removeLabel(noteId, labelName) {
+                if (!confirm(`Remove label '${labelName}' from this note?`)) return;
+
+                fetch("/remove_label" , {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ note_id: noteId, label: labelName })
+                }).then(res => {
+                    if (res.ok) location.reload();
+                    else alert("Failed to remove label");
+                });
+            }
+
+            function filterByLabel(labelName) {
+                fetch(`/filter_notes/${encodeURIComponent(labelName)}`)
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.notes) {
+                            displayFilteredNotes(data.notes);
+                        }
+                    });
+            }
+
+            function displayFilteredNotes(notes) {
+                const notesDiv = document.getElementById("notes");
+                notesDiv.innerHTML = "";
+
+                notes.forEach(note => {
+                    const noteEl = document.createElement("div");
+                    noteEl.className = "note";
+                    noteEl.innerHTML = `
+                        <h3>${note.title}</h3>
+                        <p>${note.content}</p>
+                    `;
+                    notesDiv.appendChild(noteEl);
+                });
+            }
+
+            function loadAllNotes() {
+                location.reload();
+            }
+
+
+        </script>
+    </body>
+</html>
